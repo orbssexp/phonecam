@@ -5,6 +5,7 @@
 //! handshake and then turns frames into the same [`TransportEvent`]s the WebRTC engine emits, so
 //! the media pipeline and the UI do not care which source is live. One worker thread owns the
 //! connection state; one short-lived reader thread per connection parses frames.
+use crate::usbmux;
 use crate::{Done, SharedStats, Stats, TransportEvent};
 use mdns_sd::{RecvTimeoutError as MdnsTimeout, ServiceDaemon, ServiceEvent};
 use phonecam_core::heartbeat::{HbAction, Heartbeat};
@@ -43,6 +44,10 @@ const HB_MISS_LIMIT: u32 = 5;
 /// While the phone says it is paused (backgrounded) iOS may freeze its timers; do not call that a
 /// lost link for this long.
 const PAUSE_GRACE: Duration = Duration::from_secs(60);
+/// Port the iOS app listens on when mDNS has not told us another one.
+const DEFAULT_PHONE_PORT: u16 = 47810;
+/// How often to try USB again (while a device is attached and we are not on USB).
+const USB_RETRY: Duration = Duration::from_secs(4);
 const KEYFRAME_REQ: &str = r#"{"type":"keyframe"}"#;
 
 // ---------- frame codec ----------
@@ -151,6 +156,8 @@ pub struct NativeConfig {
     pub secret: Vec<u8>,
     /// Skip mDNS and connect to this address (tests, manual override).
     pub addr: Option<SocketAddr>,
+    /// Apple Mobile Device Service address; `None` disables the USB path.
+    pub usbmuxd: Option<SocketAddr>,
 }
 
 enum Cmd {
@@ -164,6 +171,60 @@ enum Msg {
     /// `(session id, frame, arrival time)` from a reader thread; stale ids are ignored.
     Frame(u64, Frame, Instant),
     Closed(u64, String),
+    /// Ids of the USB devices currently attached (from the usbmuxd subscription).
+    Usb(Vec<u32>),
+    /// Result of a background USB connect + handshake started while on Wi-Fi.
+    UsbConn(Result<TcpStream, String>),
+}
+
+/// Where a connection attempt goes.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    Tcp(SocketAddr),
+    Usb { mux: SocketAddr, device: u32, port: u16 },
+}
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Target::Tcp(a) => write!(f, "{a}"),
+            Target::Usb { device, port, .. } => write!(f, "USB device #{device} port {port}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Wifi,
+    Usb,
+}
+
+impl Kind {
+    fn path(self) -> PathKind {
+        match self {
+            Kind::Wifi => PathKind::Lan,
+            Kind::Usb => PathKind::UsbHotspot,
+        }
+    }
+}
+
+/// Opens the target and runs the handshake. `slot` receives a clone of the socket once open so a
+/// cancel can close it while the handshake blocks.
+fn dial(t: &Target, secret: &[u8], slot: Option<&Mutex<Option<TcpStream>>>) -> Result<TcpStream, String> {
+    let opened = match t {
+        Target::Tcp(a) => open_stream(a).map_err(|e| format!("connect to {t} failed: {}", describe_connect_error(&e))),
+        Target::Usb { mux, device, port } => {
+            usbmux::connect_device(*mux, *device, *port).map_err(|e| format!("USB connect to {t} failed: {e}"))
+        }
+    };
+    let mut s = opened?;
+    if let (Some(slot), Ok(c)) = (slot, s.try_clone()) {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+    }
+    let _ = s.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
+    let _ = s.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+    client_handshake(&mut s, secret).map_err(|e| format!("handshake with {t} failed: {e}"))?;
+    Ok(s)
 }
 
 #[derive(Clone)]
@@ -200,12 +261,12 @@ pub struct NativeReceiver;
 impl NativeReceiver {
     /// Browse mDNS for the paired phone and keep (re)connecting to it.
     pub fn start(secret: Vec<u8>) -> (NativeHandle, tmpsc::Receiver<TransportEvent>) {
-        Self::start_with(NativeConfig { secret, addr: None })
+        Self::start_with(NativeConfig { secret, addr: None, usbmuxd: Some(usbmux::default_addr()) })
     }
 
     /// Same, but connect to an explicit address and skip mDNS.
     pub fn start_at(addr: SocketAddr, secret: Vec<u8>) -> (NativeHandle, tmpsc::Receiver<TransportEvent>) {
-        Self::start_with(NativeConfig { secret, addr: Some(addr) })
+        Self::start_with(NativeConfig { secret, addr: Some(addr), usbmuxd: None })
     }
 
     pub fn start_with(cfg: NativeConfig) -> (NativeHandle, tmpsc::Receiver<TransportEvent>) {
@@ -360,11 +421,21 @@ struct Worker {
     daemon: Option<ServiceDaemon>,
     next_sid: u64,
     done: bool,
+    watcher: Option<usbmux::Watcher>,
+    usb_devices: Vec<u32>,
+    /// An authenticated USB connection waiting to take over.
+    pending: Option<TcpStream>,
+    usb_attempt_running: bool,
+    last_usb_try: Option<Instant>,
+    usb_fail_logged: bool,
+    /// The phone's listening port: from mDNS, else the explicit address, else the default.
+    phone_port: Option<u16>,
 }
 
 /// State of one authenticated TCP connection.
 struct Session {
     sid: u64,
+    kind: Kind,
     stream: TcpStream,
     hb: Heartbeat,
     /// AUs are withheld until a keyframe arrives (first one, or after a dropped AU).
@@ -385,13 +456,53 @@ impl Worker {
         events: tmpsc::Sender<TransportEvent>,
         stats: Arc<SharedStats>,
     ) -> Self {
-        Self { cfg, tx, rx, events, stats, conn: Conn::new(), daemon: None, next_sid: 0, done: false }
+        let phone_port = cfg.addr.map(|a| a.port());
+        Self {
+            cfg,
+            tx,
+            rx,
+            events,
+            stats,
+            conn: Conn::new(),
+            daemon: None,
+            next_sid: 0,
+            done: false,
+            watcher: None,
+            usb_devices: vec![],
+            pending: None,
+            usb_attempt_running: false,
+            last_usb_try: None,
+            usb_fail_logged: false,
+            phone_port,
+        }
     }
 
     fn run(&mut self) {
         tracing::info!("[native] started ({})", if self.cfg.addr.is_some() { "explicit address" } else { "mDNS browse" });
+        if let Some(mux) = self.cfg.usbmuxd {
+            let tx = self.tx.clone();
+            self.watcher = Some(usbmux::Watcher::spawn(mux, move |v| {
+                let _ = tx.send(Msg::Usb(v));
+            }));
+        }
         let mut failures = 0u32;
         while !self.done {
+            // USB is preferred: a connection authenticated in the background wins at once.
+            if let Some(s) = self.pending.take() {
+                self.session(s, Kind::Usb, true);
+                continue;
+            }
+            self.drain_cmds();
+            if !self.done && self.usb_due() {
+                self.last_usb_try = Some(Instant::now());
+                let targets = self.usb_targets();
+                if let Some(s) = self.connect(&targets, true) {
+                    self.usb_fail_logged = false;
+                    self.session(s, Kind::Usb, false);
+                    continue;
+                }
+                self.usb_fail_logged = true;
+            }
             let addrs = match self.cfg.addr {
                 Some(a) => vec![a],
                 None => self.discover(),
@@ -399,10 +510,11 @@ impl Worker {
             let mut visible = false;
             if !self.done && !addrs.is_empty() {
                 visible = true;
-                match self.connect(&addrs) {
+                let targets: Vec<Target> = addrs.iter().map(|a| Target::Tcp(*a)).collect();
+                match self.connect(&targets, false) {
                     Some(s) => {
                         failures = 0;
-                        self.session(s);
+                        self.session(s, Kind::Wifi, false);
                         // The phone just dropped us (or the app is quitting): look again right away.
                         continue;
                     }
@@ -415,8 +527,82 @@ impl Worker {
                 self.wait(Duration::from_millis(d));
             }
         }
+        if let Some(w) = self.watcher.take() {
+            w.stop();
+        }
         if let Some(d) = self.daemon.take() {
             let _ = d.shutdown();
+        }
+    }
+
+    fn usb_due(&self) -> bool {
+        self.cfg.usbmuxd.is_some()
+            && !self.usb_devices.is_empty()
+            && !self.usb_attempt_running
+            && self.last_usb_try.is_none_or(|t| t.elapsed() >= USB_RETRY)
+    }
+
+    fn usb_targets(&self) -> Vec<Target> {
+        let mux = self.cfg.usbmuxd.unwrap_or_else(usbmux::default_addr);
+        let port = self.phone_port.unwrap_or(DEFAULT_PHONE_PORT);
+        self.usb_devices.iter().map(|d| Target::Usb { mux, device: *d, port }).collect()
+    }
+
+    /// Authenticates over USB on a helper thread while the Wi-Fi session keeps streaming; the
+    /// result comes back as `Msg::UsbConn`.
+    fn spawn_usb_attempt(&mut self) {
+        self.usb_attempt_running = true;
+        self.last_usb_try = Some(Instant::now());
+        let targets = self.usb_targets();
+        let secret = self.cfg.secret.clone();
+        let tx = self.tx.clone();
+        let spawned = std::thread::Builder::new().name("phonecam-usb-conn".into()).spawn(move || {
+            let mut last = "no USB device".to_string();
+            for t in targets {
+                match dial(&t, &secret, None) {
+                    Ok(s) => {
+                        let _ = tx.send(Msg::UsbConn(Ok(s)));
+                        return;
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            let _ = tx.send(Msg::UsbConn(Err(last)));
+        });
+        if spawned.is_err() {
+            self.usb_attempt_running = false;
+        }
+    }
+
+    /// Handles the messages that matter outside (and inside) a session.
+    fn absorb(&mut self, m: Msg) {
+        match m {
+            Msg::Cmd(Cmd::Shutdown) => self.done = true,
+            Msg::Usb(v) => {
+                if v != self.usb_devices {
+                    tracing::info!("[native] USB devices attached: {}", v.len());
+                    self.usb_fail_logged = false;
+                    if !v.is_empty() {
+                        self.last_usb_try = None;
+                    }
+                    self.usb_devices = v;
+                }
+            }
+            Msg::UsbConn(r) => {
+                self.usb_attempt_running = false;
+                match r {
+                    Ok(s) => {
+                        tracing::info!("[native] authenticated over USB in the background");
+                        self.pending = Some(s);
+                    }
+                    Err(e) if self.usb_fail_logged => tracing::debug!("[native] {e}"),
+                    Err(e) => {
+                        self.usb_fail_logged = true;
+                        tracing::info!("[native] {e}");
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -466,17 +652,16 @@ impl Worker {
                 break;
             }
             match self.rx.recv_timeout(left) {
-                Ok(Msg::Cmd(Cmd::Shutdown)) | Err(RecvTimeoutError::Disconnected) => self.done = true,
-                _ => {}
+                Ok(m) => self.absorb(m),
+                Err(RecvTimeoutError::Disconnected) => self.done = true,
+                Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
 
     fn drain_cmds(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
-            if matches!(m, Msg::Cmd(Cmd::Shutdown)) {
-                self.done = true;
-            }
+            self.absorb(m);
         }
     }
 
@@ -504,12 +689,13 @@ impl Worker {
         let mut found = vec![];
         while found.is_empty() && Instant::now() < end {
             self.drain_cmds();
-            if self.done {
+            if self.done || self.usb_due() {
                 break;
             }
             match browse.recv_timeout(Duration::from_millis(250)) {
                 Ok(ServiceEvent::ServiceResolved(info)) if info.get_property_val_str("id") == Some(want.as_str()) => {
                     found = order_addrs(info.addresses.iter().map(|a| a.to_ip_addr()), info.port);
+                    self.phone_port = Some(info.port);
                     tracing::info!(
                         "[native] found paired phone '{}' ({} address(es))",
                         info.get_property_val_str("name").unwrap_or("?"),
@@ -526,7 +712,7 @@ impl Worker {
 
     /// Tries every address in order (IPv4 first); logs exactly why each one failed. The attempt
     /// runs on its own thread so a shutdown does not wait for a dead address.
-    fn connect(&mut self, addrs: &[SocketAddr]) -> Option<TcpStream> {
+    fn connect(&mut self, addrs: &[Target], quiet: bool) -> Option<TcpStream> {
         for a in addrs {
             if self.done {
                 return None;
@@ -538,21 +724,7 @@ impl Worker {
             let slot2 = slot.clone();
             let (rtx, rrx) = mpsc::channel::<Result<TcpStream, String>>();
             let spawned = std::thread::Builder::new().name("phonecam-native-conn".into()).spawn(move || {
-                let r = match open_stream(&addr) {
-                    Ok(mut s) => {
-                        if let Ok(c) = s.try_clone() {
-                            *slot2.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-                        }
-                        let _ = s.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
-                        let _ = s.set_write_timeout(Some(HANDSHAKE_TIMEOUT));
-                        match client_handshake(&mut s, &secret) {
-                            Ok(()) => Ok(s),
-                            Err(e) => Err(format!("handshake with {addr} failed: {e}")),
-                        }
-                    }
-                    Err(e) => Err(format!("connect to {addr} failed: {}", describe_connect_error(&e))),
-                };
-                let _ = rtx.send(r);
+                let _ = rtx.send(dial(&addr, &secret, Some(&slot2)));
             });
             if spawned.is_err() {
                 continue;
@@ -578,6 +750,7 @@ impl Worker {
                     tracing::info!("[native] authenticated with {a} (connect+handshake {} ms)", t0.elapsed().as_millis());
                     return Some(s);
                 }
+                Some(Err(e)) if quiet && self.usb_fail_logged => tracing::debug!("[native] {e}"),
                 Some(Err(e)) => tracing::warn!("[native] {e}"),
                 None => return None,
             }
@@ -587,7 +760,7 @@ impl Worker {
 
     // ---------- one connection ----------
 
-    fn session(&mut self, stream: TcpStream) {
+    fn session(&mut self, stream: TcpStream, kind: Kind, switched: bool) {
         self.next_sid += 1;
         let sid = self.next_sid;
         let _ = stream.set_read_timeout(None);
@@ -607,6 +780,7 @@ impl Worker {
 
         let mut s = Session {
             sid,
+            kind,
             stream,
             hb: Heartbeat::new(HB_INTERVAL_MS, HB_MISS_LIMIT, 0),
             need_key: true,
@@ -618,9 +792,20 @@ impl Worker {
         };
         self.emit(TransportEvent::PhoneJoined);
         self.conn_event(ConnEvent::PhoneJoined);
-        self.emit(TransportEvent::PathChanged { kind: PathKind::Lan, rtt_ms: 0 });
+        self.emit(TransportEvent::PathChanged { kind: kind.path(), rtt_ms: 0 });
+        self.stats.usb.store(kind == Kind::Usb, Ordering::Relaxed);
+        tracing::info!("[native] session over {}", if kind == Kind::Usb { "USB" } else { "Wi-Fi" });
+        let mut early_err = None;
+        if switched {
+            // The decoder needs a keyframe from the new connection right away.
+            self.stats.plis.fetch_add(1, Ordering::Relaxed);
+            early_err = send_json(&mut s.stream, KEYFRAME_REQ).err().map(|e| format!("send: {e}"));
+        }
 
         let reason = loop {
+            if let Some(e) = early_err.take() {
+                break e;
+            }
             if self.done {
                 break "shutdown".to_string();
             }
@@ -644,7 +829,16 @@ impl Worker {
                         break format!("send: {e}");
                     }
                 }
+                Ok(m @ (Msg::Usb(_) | Msg::UsbConn(_))) => self.absorb(m),
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+            }
+            if s.kind == Kind::Wifi {
+                if self.pending.is_some() {
+                    break "switching to USB".to_string();
+                }
+                if self.usb_due() {
+                    self.spawn_usb_attempt();
+                }
             }
             if let Err(e) = self.tick(&mut s) {
                 break e;
@@ -653,6 +847,7 @@ impl Worker {
         let _ = s.stream.shutdown(std::net::Shutdown::Both);
         self.stats.rx_kbps.store(0, Ordering::Relaxed);
         self.stats.lag_ms.store(0, Ordering::Relaxed);
+        self.stats.usb.store(false, Ordering::Relaxed);
         tracing::info!("[native] disconnected after {}s: {reason}", s.started.elapsed().as_secs());
         self.emit(TransportEvent::PhoneLeft);
         self.conn_event(ConnEvent::PhoneLeft);
@@ -731,7 +926,7 @@ impl Worker {
                 let rtt = s.hb.rtt_ms().map_or(0, |r| (r as u32).max(1));
                 if rtt != s.last_rtt {
                     s.last_rtt = rtt;
-                    self.emit(TransportEvent::PathChanged { kind: PathKind::Lan, rtt_ms: rtt });
+                    self.emit(TransportEvent::PathChanged { kind: s.kind.path(), rtt_ms: rtt });
                 }
             }
             Ctl::Paused { reason } => {
@@ -1005,5 +1200,127 @@ mod tests {
         assert_eq!(got_rx.recv_timeout(Duration::from_secs(5)).unwrap(), r#"{"type":"set","profile":"smooth"}"#);
         h.shutdown();
         phone.join().unwrap();
+    }
+
+    // ---------- USB (fake usbmuxd tunnelling to a fake phone) ----------
+
+    const IDR: [u8; 20] = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2, 0, 0, 0, 1, 0x65, 3, 3, 3];
+
+    /// Accepts one connection on `l`, authenticates, sends one keyframe.
+    fn phone_accept_and_key(l: &TcpListener) -> TcpStream {
+        let (mut s, ok) = phone_handshake(l, &k(), &k());
+        assert!(ok);
+        s.write_all(&encode_video(1, true, 0, &IDR)).unwrap();
+        s
+    }
+
+    fn usb_cfg(wifi: SocketAddr, mux: SocketAddr) -> NativeConfig {
+        NativeConfig { secret: k(), addr: Some(wifi), usbmuxd: Some(mux) }
+    }
+
+    fn collect_until(rx: &mut tmpsc::Receiver<TransportEvent>, mut stop: impl FnMut(&TransportEvent) -> bool) -> Vec<TransportEvent> {
+        let mut v = vec![];
+        loop {
+            let e = next_event(rx);
+            let end = stop(&e);
+            v.push(e);
+            if end {
+                return v;
+            }
+        }
+    }
+
+    fn closed_addr() -> SocketAddr {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap()
+    }
+
+    #[test]
+    fn usb_session_reaches_live_through_the_tunnel() {
+        let phone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (mux, st) = crate::usbmux::fake::start(phone.local_addr().unwrap());
+        *st.devices.lock().unwrap() = vec![(5, "Network"), (6, "USB")];
+        let wifi = closed_addr();
+        let t = std::thread::spawn(move || phone_accept_and_key(&phone));
+        let (h, mut rx) = NativeReceiver::start_with(usb_cfg(wifi, mux));
+        let evs = collect_until(&mut rx, |e| matches!(e, TransportEvent::MediaConnected));
+        assert!(evs.contains(&TransportEvent::PhoneJoined));
+        assert!(evs.contains(&TransportEvent::PathChanged { kind: PathKind::UsbHotspot, rtt_ms: 0 }));
+        assert!(evs.contains(&TransportEvent::MediaConnected));
+        assert!(h.stats().usb);
+        // Only the USB device is used, on the port we know (the explicit address's).
+        assert_eq!(*st.connects.lock().unwrap(), vec![(6, wifi.port())]);
+        h.shutdown();
+        let _phone_side = t.join().unwrap();
+        st.stop.store(true, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn wifi_session_switches_to_usb_and_falls_back_when_usb_goes() {
+        let wifi_l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let usb_l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (mux, st) = crate::usbmux::fake::start(usb_l.local_addr().unwrap());
+        let wifi = wifi_l.local_addr().unwrap();
+
+        let (usb_tx, usb_rx) = mpsc::channel::<String>();
+        let (drop_tx, drop_rx) = mpsc::channel::<()>();
+        let phone = std::thread::spawn(move || {
+            // 1st: Wi-Fi.
+            let w1 = phone_accept_and_key(&wifi_l);
+            // 2nd: USB; report what the PC sends, hold until told to drop.
+            let mut u = phone_accept_and_key(&usb_l);
+            let first = loop {
+                if let Ok(Frame::Control(j)) = read_frame(&mut u) {
+                    if !j.contains("\"ping\"") {
+                        break j;
+                    }
+                }
+            };
+            usb_tx.send(first).unwrap();
+            drop_rx.recv().unwrap();
+            drop(u);
+            // 3rd: Wi-Fi again after USB went away.
+            let w3 = phone_accept_and_key(&wifi_l);
+            (w1, w3)
+        });
+
+        let (h, mut rx) = NativeReceiver::start_with(usb_cfg(wifi, mux));
+        let live = |e: &TransportEvent| matches!(e, TransportEvent::MediaConnected);
+        let evs = collect_until(&mut rx, live);
+        assert!(evs.contains(&TransportEvent::PathChanged { kind: PathKind::Lan, rtt_ms: 0 }));
+        assert!(!h.stats().usb);
+
+        // The cable goes in.
+        st.devices.lock().unwrap().push((1, "USB"));
+        let seen = collect_until(&mut rx, live);
+        assert!(seen.contains(&TransportEvent::PhoneLeft), "old session must end: {seen:?}");
+        assert!(seen.contains(&TransportEvent::PathChanged { kind: PathKind::UsbHotspot, rtt_ms: 0 }), "{seen:?}");
+        assert_eq!(usb_rx.recv_timeout(Duration::from_secs(5)).unwrap(), r#"{"type":"keyframe"}"#);
+        assert!(h.stats().usb);
+
+        // The cable comes out: back to Wi-Fi through the normal reconnect.
+        st.devices.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_millis(300));
+        drop_tx.send(()).unwrap();
+        let back = collect_until(&mut rx, |e| matches!(e, TransportEvent::MediaConnected));
+        assert!(back.contains(&TransportEvent::PathChanged { kind: PathKind::Lan, rtt_ms: 0 }));
+        assert!(back.contains(&TransportEvent::PhoneLeft));
+        assert!(!h.stats().usb);
+        h.shutdown();
+        let _ = phone.join().unwrap();
+        st.stop.store(true, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn missing_usb_service_leaves_wifi_working() {
+        let wifi_l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let wifi = wifi_l.local_addr().unwrap();
+        let t = std::thread::spawn(move || phone_accept_and_key(&wifi_l));
+        let (h, mut rx) = NativeReceiver::start_with(usb_cfg(wifi, closed_addr()));
+        let evs = collect_until(&mut rx, |e| matches!(e, TransportEvent::AccessUnit { .. }));
+        assert!(evs.contains(&TransportEvent::PathChanged { kind: PathKind::Lan, rtt_ms: 0 }));
+        assert!(!h.stats().usb);
+        h.shutdown();
+        let _ = t.join().unwrap();
     }
 }
