@@ -50,7 +50,7 @@ foreach ($pair in @(@("tauri.conf.json", $confVer), @("Cargo.toml", $cargoVer), 
 
 Push-Location $root
 try {
-    if (git status --porcelain) { Fail "git tree is not clean; commit or stash first" }
+    if (git status --porcelain --untracked-files=no) { Fail "git tree is not clean; commit or stash first" }
     $repo = (gh repo view --json nameWithOwner -q .nameWithOwner).Trim()
     if (-not $repo) { Fail "could not resolve the GitHub repo (gh logged in?)" }
 
