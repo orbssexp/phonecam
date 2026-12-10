@@ -2676,6 +2676,7 @@ dependencies = [
  "if-addrs 0.13.4",
  "mdns-sd",
  "phonecam-core",
+ "plist",
  "rustls",
  "serde",
  "serde_json",

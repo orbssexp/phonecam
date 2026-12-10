@@ -15,6 +15,7 @@ mod netwatch;
 mod relay;
 pub mod rtc_config;
 pub mod signal;
+pub mod usbmux;
 
 pub use phonecam_core::path::PathKind;
 pub use phonecam_core::{Ctl, VcamFrame};
@@ -112,6 +113,8 @@ pub struct Stats {
     pub rx_kbps: u32,
     /// Estimated queuing delay between the phone's capture clock and arrival, ms (native only).
     pub lag_ms: u32,
+    /// The native session runs over the USB tunnel (usbmuxd), not Wi-Fi.
+    pub usb: bool,
 }
 
 #[derive(Default)]
@@ -123,6 +126,7 @@ pub(crate) struct SharedStats {
     pub dropped_aus: AtomicU64,
     pub rx_kbps: AtomicU32,
     pub lag_ms: AtomicU32,
+    pub usb: std::sync::atomic::AtomicBool,
 }
 
 impl SharedStats {
@@ -135,6 +139,7 @@ impl SharedStats {
             dropped_aus: self.dropped_aus.load(Ordering::Relaxed),
             rx_kbps: self.rx_kbps.load(Ordering::Relaxed),
             lag_ms: self.lag_ms.load(Ordering::Relaxed),
+            usb: self.usb.load(Ordering::Relaxed),
         }
     }
 }
