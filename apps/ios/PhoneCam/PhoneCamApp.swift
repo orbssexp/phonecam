@@ -10,6 +10,7 @@ struct PhoneCamApp: App {
             ContentView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
+                .font(.plex(.body))
                 .onAppear { model.start() }
         }
     }
@@ -44,14 +45,14 @@ struct ContentView: View {
             VStack {
                 Spacer()
                 Text(model.status)
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(.plex(.footnote))
                     .foregroundColor(.white.opacity(0.85))
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Color.black.opacity(0.55))
                     .padding(.bottom, 10)
                 Button(action: { model.showScanner = true }) {
                     Text(model.paired ? "Re-pair" : "Pair")
-                        .font(.system(.subheadline, design: .monospaced))
+                        .font(.plex(.subheadline))
                         .foregroundColor(.white)
                         .padding(.horizontal, 28).padding(.vertical, 10)
                         .overlay(Rectangle().stroke(Color.white.opacity(0.5), lineWidth: 1))
@@ -62,7 +63,7 @@ struct ContentView: View {
                     Text("v\(AppModel.version)")
                     Button("Log") { model.showLog = true }
                 }
-                .font(.system(.caption, design: .monospaced))
+                .font(.plex(.caption))
                 .foregroundColor(.white.opacity(0.6))
                 .padding(.bottom, 16)
             }
@@ -76,7 +77,7 @@ struct ContentView: View {
                 }
                 .ignoresSafeArea()
                 Text(model.pairError ?? "Scan the QR on your PC")
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(.plex(.footnote))
                     .foregroundColor(.white)
                     .padding(8).background(Color.black.opacity(0.6))
                     .padding(.top, 24)
@@ -99,13 +100,13 @@ struct LogView: View {
                     Spacer()
                     Button("Close") { presentation.wrappedValue.dismiss() }
                 }
-                .font(.system(.footnote, design: .monospaced))
+                .font(.plex(.footnote))
                 .foregroundColor(.white)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(log.lines.enumerated()), id: \.offset) { _, line in
                             Text(line)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.custom("IBMPlexMono-Regular", size: 11))
                                 .foregroundColor(.white.opacity(0.8))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -115,5 +116,33 @@ struct LogView: View {
             .padding(12)
         }
         .preferredColorScheme(.dark)
+        .font(.plex(.body))
+    }
+}
+
+extension Font {
+    // IBM Plex Mono (OFL), scaled with Dynamic Type relative to the system text style.
+    static func plex(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .semibold, .bold: name = "IBMPlexMono-SemiBold"
+        case .medium: name = "IBMPlexMono-Medium"
+        default: name = "IBMPlexMono-Regular"
+        }
+        let size: CGFloat
+        switch style {
+        case .largeTitle: size = 34
+        case .title: size = 28
+        case .title2: size = 22
+        case .title3: size = 20
+        case .headline, .body: size = 17
+        case .callout: size = 16
+        case .subheadline: size = 15
+        case .footnote: size = 13
+        case .caption: size = 12
+        case .caption2: size = 11
+        @unknown default: size = 17
+        }
+        return .custom(name, size: size, relativeTo: style)
     }
 }

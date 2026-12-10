@@ -36,7 +36,7 @@
   --color-warning: var(--warning);
   --color-ring: var(--ring);
   --radius-md: var(--radius);
-  --font-sans: Inter, "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-sans: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
 html,
