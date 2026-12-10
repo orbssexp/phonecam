@@ -31,7 +31,9 @@ $tag = "v$Version"
 
 function Fail($m) { throw "release: $m" }
 function Run($label, [scriptblock]$cmd) {
-    & $cmd
+    # native tools write progress to stderr; with "Stop" a redirected stderr line aborts the script
+    $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & $cmd } finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -ne 0) { Fail "$label failed (exit $LASTEXITCODE)" }
 }
 
