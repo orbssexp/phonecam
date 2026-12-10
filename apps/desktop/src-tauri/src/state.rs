@@ -49,7 +49,7 @@ pub struct AppState {
     pub phone_fps: u32,
     /// Automatic rotation currently applied (degrees clockwise): RTP orientation or phone hint.
     pub auto_rotation: u16,
-    /// Where the stream comes from: "native" or "web" ("usb" is reserved); `None` while idle.
+    /// Where the stream comes from: "native" (Wi-Fi), "usb" or "web"; `None` while idle.
     pub source: Option<&'static str>,
     /// Received video bitrate in kbit/s (native source; 0 when unknown).
     pub bitrate_kbps: u32,

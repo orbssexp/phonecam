@@ -338,6 +338,7 @@ impl Shared {
             phone_fps: v.phone_fps.round() as u32,
             auto_rotation,
             source: match active {
+                SRC_NATIVE if native.is_some_and(|n| n.usb) => Some("usb"),
                 SRC_NATIVE => Some("native"),
                 SRC_WEBRTC => Some("web"),
                 _ => None,
