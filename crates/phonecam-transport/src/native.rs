@@ -15,7 +15,7 @@ use phonecam_core::{Action, Conn, ConnState, Ctl, Event as ConnEvent};
 use serde_json::Value;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -158,6 +158,9 @@ pub struct NativeConfig {
     pub addr: Option<SocketAddr>,
     /// Apple Mobile Device Service address; `None` disables the USB path.
     pub usbmuxd: Option<SocketAddr>,
+    /// Test hook: addresses to probe when mDNS finds nothing, instead of the adapter-derived
+    /// tethering list. `None` in production; not exposed in the UI.
+    pub probe_addrs: Option<Vec<SocketAddr>>,
 }
 
 enum Cmd {
@@ -261,12 +264,12 @@ pub struct NativeReceiver;
 impl NativeReceiver {
     /// Browse mDNS for the paired phone and keep (re)connecting to it.
     pub fn start(secret: Vec<u8>) -> (NativeHandle, tmpsc::Receiver<TransportEvent>) {
-        Self::start_with(NativeConfig { secret, addr: None, usbmuxd: Some(usbmux::default_addr()) })
+        Self::start_with(NativeConfig { secret, addr: None, usbmuxd: Some(usbmux::default_addr()), probe_addrs: None })
     }
 
     /// Same, but connect to an explicit address and skip mDNS.
     pub fn start_at(addr: SocketAddr, secret: Vec<u8>) -> (NativeHandle, tmpsc::Receiver<TransportEvent>) {
-        Self::start_with(NativeConfig { secret, addr: Some(addr), usbmuxd: None })
+        Self::start_with(NativeConfig { secret, addr: Some(addr), usbmuxd: None, probe_addrs: None })
     }
 
     pub fn start_with(cfg: NativeConfig) -> (NativeHandle, tmpsc::Receiver<TransportEvent>) {
@@ -386,6 +389,28 @@ fn order_addrs(ips: impl Iterator<Item = IpAddr>, port: u16) -> Vec<SocketAddr> 
     v6.dedup();
     v4.extend(v6);
     v4
+}
+
+/// Candidate phone addresses on adapters that look like a USB-tethering / hotspot link.
+/// Pure: takes the adapter list so it is testable. IPv4 only. Android tethering puts the phone at
+/// `.129` on USB (default `192.168.42.129`) and at `.1` on a hotspot; a wrong guess just fails the
+/// connect or the HMAC handshake.
+pub(crate) fn tether_candidates(adapters: &[(Ipv4Addr, Ipv4Addr)], port: u16) -> Vec<SocketAddr> {
+    let mut out: Vec<SocketAddr> = vec![];
+    for (ip, _mask) in adapters {
+        if ip.is_loopback() || ip.is_link_local() || !ip.is_private() {
+            continue;
+        }
+        let [a, b, c, _] = ip.octets();
+        for host in [1u8, 129] {
+            let cand = Ipv4Addr::new(a, b, c, host);
+            let sa = SocketAddr::new(IpAddr::V4(cand), port);
+            if cand != *ip && !out.contains(&sa) {
+                out.push(sa);
+            }
+        }
+    }
+    out
 }
 
 /// Delay before the next try while the service is visible: 0.5 s, 1 s, then 2 s.
@@ -707,6 +732,27 @@ impl Worker {
             }
         }
         let _ = daemon.stop_browse(SERVICE_TYPE);
+        if found.is_empty() && !self.done && Instant::now() >= end {
+            // The window ran out (not a shutdown or a USB takeover): try the tethering addresses.
+            let cands = match &self.cfg.probe_addrs {
+                Some(v) => v.clone(),
+                None => {
+                    let adapters: Vec<(Ipv4Addr, Ipv4Addr)> = if_addrs::get_if_addrs()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|i| match i.addr {
+                            if_addrs::IfAddr::V4(a) => Some((a.ip, a.netmask)),
+                            _ => None,
+                        })
+                        .collect();
+                    tether_candidates(&adapters, self.phone_port.unwrap_or(DEFAULT_PHONE_PORT))
+                }
+            };
+            if !cands.is_empty() {
+                tracing::info!("[native] mDNS found nothing, probing {} tethering address(es)", cands.len());
+            }
+            return cands;
+        }
         found
     }
 
@@ -1215,7 +1261,7 @@ mod tests {
     }
 
     fn usb_cfg(wifi: SocketAddr, mux: SocketAddr) -> NativeConfig {
-        NativeConfig { secret: k(), addr: Some(wifi), usbmuxd: Some(mux) }
+        NativeConfig { secret: k(), addr: Some(wifi), usbmuxd: Some(mux), probe_addrs: None }
     }
 
     fn collect_until(rx: &mut tmpsc::Receiver<TransportEvent>, mut stop: impl FnMut(&TransportEvent) -> bool) -> Vec<TransportEvent> {
@@ -1233,6 +1279,133 @@ mod tests {
     fn closed_addr() -> SocketAddr {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap()
+    }
+
+    // ---------- shared vectors (docs/android/protocol-vectors.json, also used by the Android tests) ----------
+
+    const VECTORS: &str = include_str!("../../../docs/android/protocol-vectors.json");
+    const VEC_PC: &str = "000102030405060708090a0b0c0d0e0f";
+    const VEC_PH: &str = "f0e1d2c3b4a5968778695a4b3c2d1e0f";
+    const VEC_KEY_AU: [u8; 20] = IDR;
+    const VEC_DELTA_AU: [u8; 8] = [0, 0, 0, 1, 0x41, 0x9a, 0x24, 0x6c];
+
+    fn to_hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// The vector set as the real Rust code produces it.
+    fn build_vectors() -> Value {
+        let key = k();
+        let hello = serde_json::json!({ "t": "hello", "v": 1, "nonce": VEC_PC }).to_string();
+        let auth_msg = serde_json::json!({ "t": "auth", "nonce": VEC_PH, "proof": auth::phone_proof(&key, VEC_PC, VEC_PH) }).to_string();
+        let ok = serde_json::json!({ "t": "auth_ok", "proof": auth::desktop_proof(&key, VEC_PH, VEC_PC) }).to_string();
+        let ctl = |name: &str, json: &str| {
+            serde_json::json!({ "name": name, "type": T_CONTROL, "payload_utf8": json, "frame_hex": to_hex(&encode_control(json)) })
+        };
+        let vid = |name: &str, pts: u64, kf: bool, rot: u8, au: &[u8]| {
+            serde_json::json!({
+                "name": name, "type": T_VIDEO, "pts_us": pts, "keyframe": kf, "rot": rot,
+                "annexb_hex": to_hex(au), "frame_hex": to_hex(&encode_video(pts, kf, rot, au)),
+            })
+        };
+        serde_json::json!({
+            "k_hex": to_hex(&key),
+            "pc_nonce": VEC_PC,
+            "phone_nonce": VEC_PH,
+            "service_id": auth::service_id(&key),
+            "phone_proof": auth::phone_proof(&key, VEC_PC, VEC_PH),
+            "desktop_proof": auth::desktop_proof(&key, VEC_PH, VEC_PC),
+            "frames": [
+                ctl("hello", &hello),
+                ctl("auth", &auth_msg),
+                ctl("auth_ok", &ok),
+                vid("video_key", 1_234_567, true, 1, &VEC_KEY_AU),
+                vid("video_delta", 1_267_900, false, 0, &VEC_DELTA_AU),
+            ],
+        })
+    }
+
+    /// One-off generator: `cargo test -p phonecam-transport print_native_vectors -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints the vector JSON; run by hand when the protocol changes"]
+    fn print_native_vectors() {
+        println!("{}", serde_json::to_string_pretty(&build_vectors()).unwrap());
+    }
+
+    #[test]
+    fn native_vectors_match_json() {
+        let file: Value = serde_json::from_str(VECTORS).expect("vectors file is JSON");
+        assert_eq!(file, build_vectors(), "docs/android/protocol-vectors.json drifted from the Rust implementation");
+        let s = |f: &str| file[f].as_str().unwrap().to_string();
+        let key: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&s("k_hex")[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        assert_eq!(auth::service_id(&key), s("service_id"));
+        assert_eq!(auth::phone_proof(&key, &s("pc_nonce"), &s("phone_nonce")), s("phone_proof"));
+        assert_eq!(auth::desktop_proof(&key, &s("phone_nonce"), &s("pc_nonce")), s("desktop_proof"));
+        assert!(auth::verify_phone_proof(&key, &s("pc_nonce"), &s("phone_nonce"), &s("phone_proof")));
+        assert!(auth::verify_desktop_proof(&key, &s("phone_nonce"), &s("pc_nonce"), &s("desktop_proof")));
+        // Every frame in the file decodes back to what it says it carries.
+        for f in file["frames"].as_array().unwrap() {
+            let bytes: Vec<u8> = (0..f["frame_hex"].as_str().unwrap().len() / 2)
+                .map(|i| u8::from_str_radix(&f["frame_hex"].as_str().unwrap()[i * 2..i * 2 + 2], 16).unwrap())
+                .collect();
+            match read_frame(&mut Cursor::new(bytes)).unwrap() {
+                Frame::Control(j) => assert_eq!(j, f["payload_utf8"].as_str().unwrap()),
+                Frame::Video { pts_us, keyframe, rot, data } => {
+                    assert_eq!(pts_us, f["pts_us"].as_u64().unwrap());
+                    assert_eq!(keyframe, f["keyframe"].as_bool().unwrap());
+                    assert_eq!(u64::from(rot), f["rot"].as_u64().unwrap());
+                    assert_eq!(to_hex(&data), f["annexb_hex"].as_str().unwrap());
+                }
+                Frame::Other(t) => panic!("unexpected frame type {t}"),
+            }
+        }
+    }
+
+    // ---------- USB-tethering fallback ----------
+
+    fn v4(s: &str) -> Ipv4Addr {
+        s.parse().unwrap()
+    }
+    fn sa(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+    const MASK: &str = "255.255.255.0";
+
+    #[test]
+    fn tether_candidates_emits_dot1_and_dot129() {
+        let got = tether_candidates(&[(v4("192.168.42.50"), v4(MASK))], 47810);
+        assert_eq!(got, vec![sa("192.168.42.1:47810"), sa("192.168.42.129:47810")]);
+    }
+
+    #[test]
+    fn tether_candidates_skips_loopback_linklocal_public_and_own_address() {
+        let adapters = [
+            (v4("127.0.0.1"), v4("255.0.0.0")),
+            (v4("169.254.10.20"), v4("255.255.0.0")),
+            (v4("8.8.8.8"), v4(MASK)),
+            (v4("192.168.42.129"), v4(MASK)), // our own .129: only .1 is left
+            (v4("10.1.2.1"), v4(MASK)),       // our own .1: only .129 is left
+        ];
+        assert_eq!(tether_candidates(&adapters, 5), vec![sa("192.168.42.1:5"), sa("10.1.2.129:5")]);
+    }
+
+    #[test]
+    fn tether_candidates_dedupes() {
+        let adapters = [(v4("192.168.42.50"), v4(MASK)), (v4("192.168.42.60"), v4(MASK)), (v4("192.168.42.50"), v4(MASK))];
+        assert_eq!(tether_candidates(&adapters, 47810).len(), 2);
+    }
+
+    #[test]
+    fn discover_falls_back_to_probe_addrs_when_mdns_is_silent() {
+        let phone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = phone.local_addr().unwrap();
+        let t = std::thread::spawn(move || phone_accept_and_key(&phone));
+        let cfg = NativeConfig { secret: k(), addr: None, usbmuxd: None, probe_addrs: Some(vec![addr]) };
+        let (h, mut rx) = NativeReceiver::start_with(cfg);
+        let evs = collect_until(&mut rx, |e| matches!(e, TransportEvent::MediaConnected));
+        assert!(evs.contains(&TransportEvent::PhoneJoined));
+        h.shutdown();
+        let _phone_side = t.join().unwrap();
     }
 
     #[test]
