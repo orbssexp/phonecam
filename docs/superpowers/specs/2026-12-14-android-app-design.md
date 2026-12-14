@@ -60,6 +60,27 @@ The user turns on "USB tethering" in Android settings and the cable becomes a sm
 
 Windows needs the built-in RNDIS or NCM driver for tethering. Most Windows 10/11 installs have it, but this is the main hardware risk and the tester must confirm it (see Testing).
 
+## In-app guide on the desktop (requirement from the owner)
+
+A short "How to connect" guide inside the PC app, so a new user never has to leave the window. It also lists what each phone needs and which permissions it will ask for, so none of the prompts is a surprise.
+
+- **When it shows:** automatically the first time the app opens (nothing paired yet), and afterwards from a **"How to connect"** button next to the QR code. A "Don't show again" checkbox applies to the automatic opening only.
+- **Shape:** one panel with two tabs, **iPhone** and **Android**, each with the same four blocks: *What you need*, *Install*, *Connect*, *Permissions*. Short steps, one sentence each, no jargon.
+- **Language:** the guide is written in Portuguese (pt-BR) and English and follows the Windows display language (Portuguese if the system is Portuguese, English otherwise). Only the guide is translated for now; the rest of the app stays as it is.
+- **One source of text:** the content lives in a single file in the desktop frontend (for example `apps/desktop/src/guide.ts`) and the README's steps are written from it by hand, so the two do not contradict each other.
+
+Content per phone:
+
+| | iPhone | Android |
+|---|---|---|
+| Requirements | iOS 16 or newer, same Wi-Fi as the PC (or the cable with the app installed) | Android 8.0 or newer, same Wi-Fi as the PC (or the cable with USB tethering on) |
+| Install | Safari page (scan the QR, nothing to install) or the app via Sideloadly (`.ipa`); the app stops opening after 7 days with a free Apple ID, reinstall to renew | Download the `.apk` from the releases page and allow "install unknown apps" for the browser |
+| Permissions it will ask for | **Camera** (to send video), **Local Network** (to find the PC), and for the sideloaded app: trust the developer profile and turn on Developer Mode | **Camera** (to send video), **Notifications** on Android 13 or newer (the "PhoneCam is streaming" notice that keeps it running), **Install unknown apps** (only when updating from inside the app), and optionally **Battery: unrestricted** if the phone stops the stream when the screen is off |
+| Cable | iTunes or Apple Devices installed on the PC, unlock the phone and tap Trust | Turn on **USB tethering** in the phone settings |
+| Connect | Open the app (or the Safari link) and scan the QR code shown on the PC | Open the app and scan the QR code shown on the PC |
+
+The guide also states the PC requirement once: Windows 10 or 11, 64-bit.
+
 ## Update check (requirement from the owner)
 
 On app start, and at most once every 6 hours while it is open, `UpdateChecker` calls the GitHub API `releases/latest` for `orbssexp/phonecam`, finds an asset ending in `.apk`, and compares the release version with the installed `versionName`. If newer:
@@ -106,4 +127,4 @@ No Android device is available to the developer. Strategy:
 
 - Exact Compose screens and copy (pt-BR first, English strings alongside).
 - Whether Camera2 "constrained high speed" is ever needed (expected: no, normal 60 fps ranges are enough for 1080p).
-- Order of work: `Wire` and tests, then `NativeServer` against a fake desktop, then camera and encoder, then UI, then update check, then CI and release script, then the tester kit.
+- Order of work: `Wire` and tests, then `NativeServer` against a fake desktop, then camera and encoder, then UI, then update check, then CI and release script, then the tester kit. The desktop in-app guide is independent of Android code and can be built in parallel (it describes both phones, so it ships even before the Android app does, with the Android tab marked "coming soon" until the first `.apk` exists).
