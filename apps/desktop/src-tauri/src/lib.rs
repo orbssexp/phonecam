@@ -136,7 +136,14 @@ impl Shared {
             "[app] starting receiver for room {}...",
             inner.pairing.room_id.chars().take(6).collect::<String>()
         );
-        let (nhandle, nrx) = NativeReceiver::start(inner.pairing.secret());
+        // Hidden test hook: connect to this phone address and skip mDNS and USB (emulator over adb forward).
+        let (nhandle, nrx) = match phone_addr_override() {
+            Some(addr) => {
+                tracing::info!("[app] PHONECAM_PHONE_ADDR set, connecting to {addr}");
+                NativeReceiver::start_at(addr, inner.pairing.secret())
+            }
+            None => NativeReceiver::start(inner.pairing.secret()),
+        };
         inner.native = Some(nhandle);
         let (handle, rx) = Receiver::start(cfg);
         inner.recv = Some(handle);
@@ -565,4 +572,41 @@ pub fn run() {
             RunEvent::Exit => for_exit.shutdown(),
             _ => {}
         });
+}
+
+/// `ip:port` from `PHONECAM_PHONE_ADDR`, if set and valid.
+fn parse_phone_addr(s: &str) -> Option<std::net::SocketAddr> {
+    s.trim().parse().ok()
+}
+
+/// Reads `PHONECAM_PHONE_ADDR`; an invalid value is ignored with a single warning per process.
+fn phone_addr_override() -> Option<std::net::SocketAddr> {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    let raw = std::env::var("PHONECAM_PHONE_ADDR").ok()?;
+    let parsed = parse_phone_addr(&raw);
+    if parsed.is_none() {
+        WARNED.call_once(|| tracing::warn!("[app] ignoring PHONECAM_PHONE_ADDR: expected ip:port"));
+    }
+    parsed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_ipv4_port() {
+        assert_eq!(parse_phone_addr("127.0.0.1:47810"), Some("127.0.0.1:47810".parse().unwrap()));
+    }
+
+    #[test]
+    fn rejects_missing_port() {
+        assert_eq!(parse_phone_addr("127.0.0.1"), None);
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert_eq!(parse_phone_addr("not an address"), None);
+        assert_eq!(parse_phone_addr(""), None);
+    }
 }

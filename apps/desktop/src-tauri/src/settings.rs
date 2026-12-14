@@ -35,6 +35,8 @@ pub struct Settings {
     pub decoder: Decoder,
     /// Extra rotation in degrees clockwise (0/90/180/270), applied on top of the automatic one.
     pub rotation: u16,
+    /// The "How to connect" guide was shown once and dismissed with "don't show again".
+    pub guide_seen: bool,
 }
 
 impl Default for Settings {
@@ -47,6 +49,7 @@ impl Default for Settings {
             mirror: false,
             decoder: Decoder::Auto,
             rotation: 0,
+            guide_seen: false,
         }
     }
 }
@@ -63,6 +66,7 @@ pub struct SettingsPatch {
     pub mirror: Option<bool>,
     pub decoder: Option<Decoder>,
     pub rotation: Option<u16>,
+    pub guide_seen: Option<bool>,
 }
 
 fn some_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -126,6 +130,9 @@ impl Settings {
             let v = v % 360;
             d.rotation = self.rotation != v;
             self.rotation = v;
+        }
+        if let Some(v) = p.guide_seen {
+            self.guide_seen = v;
         }
         d
     }
@@ -229,6 +236,34 @@ mod tests {
         let d = std::env::temp_dir().join(format!("phonecam-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn guide_seen_defaults_to_false() {
+        assert!(!Settings::default().guide_seen);
+    }
+
+    #[test]
+    fn old_settings_file_without_guide_seen_still_loads() {
+        let dir = tmp("guide-old");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"zoom":2.0,"mirror":true}"#).unwrap();
+        let s = load_settings(&dir);
+        assert_eq!(s.zoom, 2.0);
+        assert!(s.mirror);
+        assert!(!s.guide_seen);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guide_seen_round_trips_through_save_and_load() {
+        let dir = tmp("guide-rt");
+        let mut s = Settings::default();
+        let p: SettingsPatch = serde_json::from_str(r#"{"guide_seen":true}"#).unwrap();
+        s.apply(p, None);
+        save_settings(&dir, &s);
+        assert!(load_settings(&dir).guide_seen);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -36,6 +36,8 @@ Clique nesse ícone para abrir o PhoneCam. Vai aparecer um **QR code** (aquele q
 
 Existem dois jeitos. **Se você está começando, use o Jeito 1.**
 
+> Dica: o próprio app tem um botão **Como conectar** (ao lado do QR code) com esses passos e as permissões que o celular vai pedir.
+
 ### Jeito 1: pela câmera do iPhone (o mais fácil)
 
 Não precisa instalar nada no iPhone.
