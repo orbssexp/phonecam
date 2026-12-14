@@ -3,6 +3,7 @@ import {
   Battery,
   BatteryCharging,
   Cpu,
+  HelpCircle,
   LoaderCircle,
   Pause,
   QrCode,
@@ -33,6 +34,8 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { UpdateBanner } from "@/UpdateBanner";
+import { GuideDialog } from "@/GuideDialog";
+import { GUIDE, pickLang } from "@/guide";
 
 const PREVIEW_MAX_FPS = 15;
 
@@ -155,6 +158,20 @@ export default function App() {
   const live = state?.conn === "live";
   const shouldResetPreview = state?.conn === "idle" || state?.conn === "connecting";
   const frame = usePreview(live, shouldResetPreview);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideAuto, setGuideAuto] = useState(false);
+  const guideChecked = useRef(false);
+  const guideSeen = state?.settings.guide_seen;
+
+  // First launch: open the guide once, as soon as the saved settings are known.
+  useEffect(() => {
+    if (guideSeen === undefined || guideChecked.current) return;
+    guideChecked.current = true;
+    if (!guideSeen) {
+      setGuideAuto(true);
+      setGuideOpen(true);
+    }
+  }, [guideSeen]);
 
   if (!state) {
     return (
@@ -237,7 +254,20 @@ export default function App() {
               {live ? <Video aria-hidden /> : <QrCode aria-hidden />}
               {CONN_LABEL[state.conn]}
             </Badge>
-            <NewPairingButton />
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                className="h-8 gap-1.5 bg-black px-3 font-mono text-[11px] tracking-[0.14em] uppercase"
+                onClick={() => {
+                  setGuideAuto(false);
+                  setGuideOpen(true);
+                }}
+              >
+                <HelpCircle aria-hidden />
+                {GUIDE[pickLang(navigator.language)].open}
+              </Button>
+              <NewPairingButton />
+            </div>
           </div>
         </section>
 
@@ -256,6 +286,7 @@ export default function App() {
           Preview max {PREVIEW_MAX_FPS} fps · v{__APP_VERSION__}
         </span>
       </footer>
+      <GuideDialog open={guideOpen} onOpenChange={setGuideOpen} autoOpened={guideAuto} />
     </div>
   );
 }

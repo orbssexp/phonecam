@@ -22,6 +22,7 @@ export interface Settings {
   mirror: boolean;
   decoder: DecoderKind;
   rotation: 0 | 90 | 180 | 270;
+  guide_seen: boolean;
 }
 
 export type SettingsPatch = Partial<Settings>;
@@ -132,6 +133,7 @@ let mockState: AppState = {
     mirror: false,
     decoder: "auto",
     rotation: 0,
+    guide_seen: false,
   },
 };
 
