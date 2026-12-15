@@ -11,3 +11,10 @@ apps/desktop/src-tauri/vendor/
 apps/desktop/src-tauri/gen/
 
 /dist-release/
+
+# Android
+apps/android/**/build/
+.gradle/
+local.properties
+*.jks
+*.keystore
