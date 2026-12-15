@@ -146,6 +146,15 @@ export function getState(): Promise<AppState> {
   return invoke<AppState>("get_state").then(normalizeState);
 }
 
+/** Opens an allowlisted guide link in the default browser (window.open outside Tauri). */
+export function openUrl(url: string): Promise<void> {
+  if (!hasTauri()) {
+    if (typeof window !== "undefined") window.open(url, "_blank", "noopener,noreferrer");
+    return Promise.resolve();
+  }
+  return invoke<void>("open_url", { url });
+}
+
 export function setSettings(patch: SettingsPatch): Promise<AppState> {
   if (!hasTauri()) {
     mockState = normalizeState({ ...mockState, settings: { ...mockState.settings, ...patch } });

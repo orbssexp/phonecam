@@ -3,16 +3,45 @@
 
 export type Lang = "pt" | "en";
 export type PhoneKind = "iphone" | "android";
-/** One sentence per step. */
-export interface GuideBlock {
-  title: string;
-  steps: string[];
+
+/** Icon keys are language independent; GuideDialog maps them to lucide icons. */
+export type GuideIcon =
+  | "smartphone" | "wifi" | "usb" | "scan" | "download" | "clock" | "shield"
+  | "camera" | "network" | "bell" | "battery" | "developer" | "trust";
+
+export type LinkKey = "sideloadly" | "ipa" | "apk" | "appleDevices" | "itunes";
+
+/**
+ * Every URL the guide can open. Must stay in sync with OPEN_URL_ALLOWLIST in
+ * src-tauri/src/lib.rs: Rust refuses anything not listed there.
+ */
+export const GUIDE_LINKS: Record<LinkKey, string> = {
+  sideloadly: "https://sideloadly.io/",
+  ipa: "https://github.com/orbssexp/phonecam/releases/latest",
+  apk: "https://github.com/orbssexp/phonecam/releases/latest",
+  appleDevices: "https://apps.microsoft.com/detail/9np83lwlpz9k",
+  itunes: "https://www.apple.com/itunes/",
+};
+
+/** A compact card in a flow: icon, short label, optional muted hint, optional link buttons. */
+export interface Step {
+  icon: GuideIcon;
+  label: string;
+  hint?: string;
+  links?: LinkKey[];
+}
+/** An icon chip. `or` marks "alternative to the previous chip". `hint` is a tooltip only. */
+export interface Chip {
+  icon: GuideIcon;
+  label: string;
+  hint?: string;
+  or?: boolean;
 }
 export interface PhoneGuide {
-  requirements: GuideBlock;
-  install: GuideBlock;
-  connect: GuideBlock;
-  permissions: GuideBlock;
+  requirements: { title: string; chips: Chip[] };
+  install: { title: string; steps: Step[] };
+  connect: { title: string; steps: Step[] };
+  permissions: { title: string; chips: Chip[] };
 }
 export interface Guide {
   title: string;
@@ -22,6 +51,9 @@ export interface Guide {
   comingSoon: string;
   dontShowAgain: string;
   close: string;
+  /** Between two alternative chips. */
+  or: string;
+  linkLabels: Record<LinkKey, string>;
   /** Button label. */
   open: string;
 }
@@ -36,75 +68,93 @@ export function pickLang(navigatorLanguage: string | undefined): Lang {
 const pt: Guide = {
   title: "Como conectar o celular",
   pcNote: "No computador: Windows 10 ou 11, 64 bits.",
+  or: "ou",
+  linkLabels: {
+    sideloadly: "Sideloadly",
+    ipa: "PhoneCam.ipa",
+    apk: "PhoneCam.apk",
+    appleDevices: "Apple Devices",
+    itunes: "iTunes",
+  },
   iphone: {
     requirements: {
       title: "O que você precisa",
-      steps: [
-        "Um iPhone com iOS 16 ou mais novo.",
-        "O iPhone e o computador no mesmo Wi-Fi, ou o cabo de carregar.",
+      chips: [
+        { icon: "smartphone", label: "iOS 16+" },
+        { icon: "wifi", label: "Mesmo Wi-Fi" },
+        { icon: "usb", label: "Cabo", or: true },
       ],
     },
     install: {
       title: "Instalar",
       steps: [
-        "O jeito mais fácil não instala nada: abra a câmera do iPhone e aponte para o QR code.",
-        "Para a melhor qualidade, instale o app PhoneCam pelo Sideloadly (arquivo PhoneCam.ipa).",
-        "Com uma conta Apple grátis, o app para de abrir depois de 7 dias; é só instalar de novo.",
-        "Para usar o cabo, instale o iTunes ou o Apple Devices no computador.",
+        { icon: "scan", label: "Sem app: câmera", hint: "Aponte a câmera do iPhone para o QR" },
+        { icon: "download", label: "App PhoneCam", hint: "Melhor qualidade, via Sideloadly", links: ["sideloadly", "ipa"] },
+        { icon: "clock", label: "Renovar em 7 dias", hint: "Conta Apple grátis: instale de novo" },
+        { icon: "usb", label: "Para o cabo", hint: "Instale um dos dois no computador", links: ["appleDevices", "itunes"] },
       ],
     },
     connect: {
       title: "Conectar",
       steps: [
-        "Abra o app (ou o link amarelo que aparece na câmera do iPhone).",
-        "Aponte para o QR code que aparece no computador.",
-        "Se for usar o cabo, desbloqueie o iPhone e toque em Confiar.",
+        { icon: "smartphone", label: "Abrir o app", hint: "Ou o link amarelo da câmera" },
+        { icon: "scan", label: "Ler o QR", hint: "Ele aparece no computador" },
+        { icon: "trust", label: "Cabo: Confiar", hint: "Desbloqueie e toque em Confiar" },
       ],
     },
     permissions: {
       title: "O que o iPhone vai pedir",
-      steps: [
-        "Câmera: para enviar o vídeo ao computador.",
-        "Rede Local: para o iPhone achar o computador.",
-        "No app instalado pelo Sideloadly: confie no seu e-mail em Ajustes, VPN e Gerenciamento de Dispositivos.",
-        "Se o iPhone pedir, ligue o Modo de Desenvolvedor em Privacidade e Segurança.",
+      chips: [
+        { icon: "camera", label: "Câmera", hint: "Para enviar o vídeo ao computador." },
+        { icon: "network", label: "Rede Local", hint: "Para o iPhone achar o computador." },
+        {
+          icon: "trust",
+          label: "Confiar no app",
+          hint: "App do Sideloadly: confie no seu e-mail em Ajustes, VPN e Gerenciamento de Dispositivos.",
+        },
+        {
+          icon: "developer",
+          label: "Modo Desenvolvedor",
+          hint: "Se o iPhone pedir, ligue em Privacidade e Segurança.",
+        },
       ],
     },
   },
   android: {
     requirements: {
       title: "O que você precisa",
-      steps: [
-        "Um celular Android 8.0 ou mais novo.",
-        "O celular e o computador no mesmo Wi-Fi, ou o cabo com a Conexão USB (tethering) ligada.",
+      chips: [
+        { icon: "smartphone", label: "Android 8+" },
+        { icon: "wifi", label: "Mesmo Wi-Fi" },
+        { icon: "usb", label: "Cabo + tethering", or: true },
       ],
     },
     install: {
       title: "Instalar",
       steps: [
-        "Baixe o arquivo .apk na página de versões do PhoneCam.",
-        "Permita a opção Instalar apps desconhecidos para o navegador e abra o arquivo.",
-        "Para usar o cabo, ligue o Tethering USB nos ajustes do celular.",
+        { icon: "download", label: "Baixar o .apk", hint: "Na página de versões", links: ["apk"] },
+        { icon: "shield", label: "Permitir o arquivo", hint: "Instalar apps desconhecidos, só pro navegador" },
+        { icon: "usb", label: "Tethering USB", hint: "Para o cabo, ligue nos ajustes" },
       ],
     },
     connect: {
       title: "Conectar",
       steps: [
-        "Abra o app PhoneCam no celular.",
-        "Aponte para o QR code que aparece no computador.",
+        { icon: "smartphone", label: "Abrir o app" },
+        { icon: "scan", label: "Ler o QR", hint: "Ele aparece no computador" },
       ],
     },
     permissions: {
       title: "O que o Android vai pedir",
-      steps: [
-        "Câmera: para enviar o vídeo ao computador.",
-        "Notificações, no Android 13 ou mais novo: o aviso que mantém o PhoneCam funcionando.",
-        "Instalar apps desconhecidos: só quando atualizar o app por dentro dele.",
-        "Bateria sem restrição: ligue só se o celular cortar a imagem com a tela apagada.",
+      chips: [
+        { icon: "camera", label: "Câmera", hint: "Para enviar o vídeo ao computador." },
+        { icon: "bell", label: "Notificações", hint: "Android 13+: o aviso que mantém o PhoneCam funcionando." },
+        { icon: "download", label: "Apps desconhecidos", hint: "Só quando atualizar o app por dentro dele." },
+        { icon: "battery", label: "Bateria livre", hint: "Ligue só se o celular cortar a imagem com a tela apagada." },
       ],
     },
   },
-  comingSoon: "O app para Android ainda não saiu. Quando sair, o passo a passo aparece aqui.",
+  comingSoon: "O app para Android ainda não saiu.",
   dontShowAgain: "Não mostrar de novo",
   close: "Fechar",
   open: "Como conectar",
@@ -113,75 +163,93 @@ const pt: Guide = {
 const en: Guide = {
   title: "How to connect your phone",
   pcNote: "On the computer: Windows 10 or 11, 64-bit.",
+  or: "or",
+  linkLabels: {
+    sideloadly: "Sideloadly",
+    ipa: "PhoneCam.ipa",
+    apk: "PhoneCam.apk",
+    appleDevices: "Apple Devices",
+    itunes: "iTunes",
+  },
   iphone: {
     requirements: {
       title: "What you need",
-      steps: [
-        "An iPhone with iOS 16 or newer.",
-        "The iPhone and the computer on the same Wi-Fi, or the charging cable.",
+      chips: [
+        { icon: "smartphone", label: "iOS 16+" },
+        { icon: "wifi", label: "Same Wi-Fi" },
+        { icon: "usb", label: "Cable", or: true },
       ],
     },
     install: {
       title: "Install",
       steps: [
-        "The easy way installs nothing: open the iPhone camera and point it at the QR code.",
-        "For the best quality, install the PhoneCam app with Sideloadly (the PhoneCam.ipa file).",
-        "With a free Apple ID the app stops opening after 7 days; just install it again.",
-        "To use the cable, install iTunes or Apple Devices on the computer.",
+        { icon: "scan", label: "No app: camera", hint: "Point the iPhone camera at the QR" },
+        { icon: "download", label: "PhoneCam app", hint: "Best quality, via Sideloadly", links: ["sideloadly", "ipa"] },
+        { icon: "clock", label: "Renew every 7 days", hint: "Free Apple ID: install it again" },
+        { icon: "usb", label: "For the cable", hint: "Install one of these on the computer", links: ["appleDevices", "itunes"] },
       ],
     },
     connect: {
       title: "Connect",
       steps: [
-        "Open the app (or the yellow link the iPhone camera shows).",
-        "Point it at the QR code shown on the computer.",
-        "If you use the cable, unlock the iPhone and tap Trust.",
+        { icon: "smartphone", label: "Open the app", hint: "Or the yellow camera link" },
+        { icon: "scan", label: "Scan the QR", hint: "It shows on the computer" },
+        { icon: "trust", label: "Cable: Trust", hint: "Unlock and tap Trust" },
       ],
     },
     permissions: {
       title: "What the iPhone will ask for",
-      steps: [
-        "Camera: to send the video to the computer.",
-        "Local Network: so the iPhone can find the computer.",
-        "For the app installed with Sideloadly: trust your email in Settings, VPN & Device Management.",
-        "If the iPhone asks, turn on Developer Mode in Privacy & Security.",
+      chips: [
+        { icon: "camera", label: "Camera", hint: "To send the video to the computer." },
+        { icon: "network", label: "Local Network", hint: "So the iPhone can find the computer." },
+        {
+          icon: "trust",
+          label: "Trust the app",
+          hint: "Sideloadly app: trust your email in Settings, VPN & Device Management.",
+        },
+        {
+          icon: "developer",
+          label: "Developer Mode",
+          hint: "If the iPhone asks, turn it on in Privacy & Security.",
+        },
       ],
     },
   },
   android: {
     requirements: {
       title: "What you need",
-      steps: [
-        "An Android phone with Android 8.0 or newer.",
-        "The phone and the computer on the same Wi-Fi, or the cable with USB tethering on.",
+      chips: [
+        { icon: "smartphone", label: "Android 8+" },
+        { icon: "wifi", label: "Same Wi-Fi" },
+        { icon: "usb", label: "Cable + tethering", or: true },
       ],
     },
     install: {
       title: "Install",
       steps: [
-        "Download the .apk file from the PhoneCam releases page.",
-        "Allow Install unknown apps for your browser, then open the file.",
-        "To use the cable, turn on USB tethering in the phone settings.",
+        { icon: "download", label: "Get the .apk", hint: "From the releases page", links: ["apk"] },
+        { icon: "shield", label: "Allow the file", hint: "Install unknown apps, for your browser only" },
+        { icon: "usb", label: "USB tethering", hint: "For the cable, turn it on in settings" },
       ],
     },
     connect: {
       title: "Connect",
       steps: [
-        "Open the PhoneCam app on the phone.",
-        "Point it at the QR code shown on the computer.",
+        { icon: "smartphone", label: "Open the app" },
+        { icon: "scan", label: "Scan the QR", hint: "It shows on the computer" },
       ],
     },
     permissions: {
       title: "What Android will ask for",
-      steps: [
-        "Camera: to send the video to the computer.",
-        "Notifications, on Android 13 or newer: the notice that keeps PhoneCam running.",
-        "Install unknown apps: only when you update the app from inside it.",
-        "Battery unrestricted: turn it on only if the phone cuts the video when the screen is off.",
+      chips: [
+        { icon: "camera", label: "Camera", hint: "To send the video to the computer." },
+        { icon: "bell", label: "Notifications", hint: "Android 13+: the notice that keeps PhoneCam running." },
+        { icon: "download", label: "Unknown apps", hint: "Only when you update the app from inside it." },
+        { icon: "battery", label: "Battery unrestricted", hint: "Only if the phone cuts the video when the screen is off." },
       ],
     },
   },
-  comingSoon: "The Android app is not out yet. The steps will show up here when it is.",
+  comingSoon: "The Android app is not out yet.",
   dontShowAgain: "Don't show again",
   close: "Close",
   open: "How to connect",

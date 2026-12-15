@@ -471,6 +471,27 @@ fn new_pairing(s: State<'_, Arc<Shared>>) -> AppState {
     s.inner().new_pairing()
 }
 
+/// URLs the in-app guide may open. Must stay in sync with GUIDE_LINKS in src/guide.ts.
+const OPEN_URL_ALLOWLIST: [&str; 4] = [
+    "https://sideloadly.io/",
+    "https://github.com/orbssexp/phonecam/releases/latest",
+    "https://apps.microsoft.com/detail/9np83lwlpz9k",
+    "https://www.apple.com/itunes/",
+];
+
+fn is_allowed_url(url: &str) -> bool {
+    OPEN_URL_ALLOWLIST.contains(&url)
+}
+
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !is_allowed_url(&url) {
+        return Err("url not allowed".into());
+    }
+    // No shell: explorer.exe receives the URL as a single argument.
+    std::process::Command::new("explorer.exe").arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 fn get_preview(s: State<'_, Arc<Shared>>) -> Option<String> {
     s.preview()
@@ -548,7 +569,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_window(app)))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::clone(&shared))
-        .invoke_handler(tauri::generate_handler![get_state, set_settings, new_pairing, get_preview, updater::install_update])
+        .invoke_handler(tauri::generate_handler![get_state, set_settings, new_pairing, get_preview, open_url, updater::install_update])
         .on_window_event(|window, event| {
             // Minimize == hide to tray: destroy the webview (frees its RAM). Close already destroys it.
             if let WindowEvent::Resized(_) = event {
@@ -593,6 +614,18 @@ fn phone_addr_override() -> Option<std::net::SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_url_allowlist() {
+        for u in OPEN_URL_ALLOWLIST {
+            assert!(is_allowed_url(u), "{u}");
+        }
+        assert!(!is_allowed_url("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_allowed_url("javascript:alert(1)"));
+        assert!(!is_allowed_url("https://evil.example/"));
+        assert!(!is_allowed_url("https://sideloadly.io/?x=1"));
+        assert!(!is_allowed_url("https://sideloadly.io/ "));
+    }
 
     #[test]
     fn valid_ipv4_port() {
