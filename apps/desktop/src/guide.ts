@@ -59,7 +59,7 @@ export interface Guide {
 }
 
 /** Flipped to true when the first .apk is published. */
-export const ANDROID_AVAILABLE = false;
+export const ANDROID_AVAILABLE = true;
 
 export function pickLang(navigatorLanguage: string | undefined): Lang {
   return navigatorLanguage?.trim().toLowerCase().startsWith("pt") ? "pt" : "en";
