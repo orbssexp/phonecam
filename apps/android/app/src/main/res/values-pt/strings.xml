@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneCam</string>
+
+    <string name="pair_title">Escaneie o QR code no seu PC</string>
+    <string name="pair_hint">Abra o PhoneCam no PC para ver o código</string>
+    <string name="pair_scan">Escanear QR code</string>
+    <string name="pair_scan_prompt">Escaneie o QR code no seu PC</string>
+    <string name="pair_paste_label">Colar o link</string>
+    <string name="pair_paste_button">Usar este link</string>
+    <string name="pair_error_invalid">Esse não é um link válido do PhoneCam. Copie de novo pelo app do PC.</string>
+    <string name="pair_error_storage">O armazenamento seguro não está disponível neste celular.</string>
+
+    <string name="status_connection">Conexão</string>
+    <string name="status_stopped">Parado</string>
+    <string name="status_waiting">Esperando o PC</string>
+    <string name="status_connected">Conectado pelo Wi-Fi</string>
+    <string name="status_lens">Lente</string>
+    <string name="status_quality">Resolução</string>
+    <string name="status_quality_value">%1$d x %2$d a %3$s fps</string>
+    <string name="status_battery">Bateria</string>
+    <string name="status_battery_value">%1$d%%</string>
+    <string name="status_unknown">-</string>
+    <string name="status_start">Iniciar</string>
+    <string name="status_stop">Parar</string>
+    <string name="status_unpair">Desemparelhar</string>
+    <string name="status_share_log">Compartilhar log</string>
+    <string name="status_view_log">Ver log</string>
+    <string name="status_battery_tip">Transmitir gasta bateria. Deixe o celular carregando e permita que o PhoneCam rode em segundo plano.</string>
+    <string name="status_battery_tip_action">Abrir ajustes de bateria</string>
+
+    <string name="log_title">Log recente</string>
+    <string name="log_empty">Nada registrado ainda.</string>
+    <string name="log_close">Fechar</string>
+    <string name="log_share_chooser">Compartilhar log</string>
+
+    <string name="perm_camera_why">O PhoneCam precisa da câmera para enviar seu vídeo ao PC.</string>
+    <string name="perm_notifications_why">O PhoneCam mostra uma notificação enquanto transmite, para o Android mantê-lo ligado.</string>
+    <string name="perm_continue">Continuar</string>
+    <string name="perm_skip">Agora não</string>
+    <string name="perm_denied_title">O acesso à câmera está desligado</string>
+    <string name="perm_denied_body">Sem a câmera o PhoneCam não funciona. Ligue a permissão da câmera nos ajustes do app.</string>
+    <string name="perm_open_settings">Abrir ajustes do app</string>
+
+    <string name="update_available">Nova versão disponível</string>
+    <string name="update_version">Versão %1$s</string>
+    <string name="update_button">Atualizar</string>
+    <string name="update_needs_permission">Para instalar atualizações, permita que o PhoneCam instale apps na próxima tela.</string>
+    <string name="update_downloading">Baixando a atualização...</string>
+</resources>

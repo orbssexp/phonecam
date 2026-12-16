@@ -9,6 +9,8 @@
     X.Y.Z, must match the three version files.
 .PARAMETER Ipa
     Optional path to the iOS .ipa to attach to the release.
+.PARAMETER Apk
+    Optional path to the Android .apk to attach to the release.
 .PARAMETER Notes
     Release notes (default: commit subjects since the previous tag).
 .PARAMETER DryRun
@@ -18,6 +20,7 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [string]$Ipa,
+    [string]$Apk,
     [string]$Notes,
     [switch]$DryRun
 )
@@ -40,6 +43,7 @@ function Run($label, [scriptblock]$cmd) {
 # ---- preconditions -------------------------------------------------------------------------
 if (-not (Test-Path $keyPath)) { Fail "signing key not found at $keyPath (see docs/RELEASING.md)" }
 if ($Ipa -and -not (Test-Path $Ipa)) { Fail "ipa not found: $Ipa" }
+if ($Apk -and -not (Test-Path $Apk)) { Fail "apk not found: $Apk" }
 
 $confVer = (Get-Content (Join-Path $desktop "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json).version
 $pkgVer = (Get-Content (Join-Path $desktop "package.json") -Raw | ConvertFrom-Json).version
@@ -108,6 +112,7 @@ try {
 
     $assets = @((Join-Path $out $setupName), (Join-Path $out "$setupName.sig"), (Join-Path $out "latest.json"))
     if ($Ipa) { $assets += (Resolve-Path $Ipa).Path }
+    if ($Apk) { $assets += (Resolve-Path $Apk).Path }
 
     Write-Host "Assets:" -ForegroundColor Cyan
     $assets | ForEach-Object { Write-Host "  $_" }

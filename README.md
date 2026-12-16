@@ -81,6 +81,22 @@ Pronto! Agora, sempre que quiser usar, é só abrir o app no iPhone.
 
 > **Atenção, a cada 7 dias:** com uma conta Apple normal (grátis), o app para de abrir depois de 7 dias. Isso é uma regra da Apple, não é defeito. Quando acontecer, é só repetir os passos 4 a 7 (ligar no cabo, arrastar o arquivo no Sideloadly, Start). Leva 1 minuto e você não perde nada.
 
+### Android
+
+Se o seu celular é **Android** (versão 8.0 ou mais nova), é bem mais simples: o app instala direto, sem programa extra.
+
+1. No **celular**, abra o navegador (Chrome, por exemplo) e entre em **https://github.com/orbssexp/phonecam/releases/latest**.
+2. Desça até **Assets** e toque no arquivo **`PhoneCam.apk`**. Ele vai baixar. Se o celular avisar que esse tipo de arquivo pode ser perigoso, toque em **Baixar mesmo assim**. O código do PhoneCam é aberto, você pode conferir.
+3. Abra o arquivo que baixou. O Android vai dizer que o navegador **não pode instalar apps**. Toque em **Configurações**, ligue **Permitir desta fonte**, volte e toque em **Instalar**. (Se aparecer um aviso do Play Protect, escolha instalar mesmo assim.)
+4. Abra o app **PhoneCam** e toque em **Permitir** quando ele pedir a **câmera** e as **notificações**. A notificação é só para o Android não fechar o app enquanto ele manda a imagem.
+5. No computador, clique no ícone do PhoneCam perto do relógio. Vai aparecer o QR code.
+6. No celular, toque em **Scan QR code** e aponte para o QR code do computador.
+7. Pronto! A imagem do celular aparece no computador. Deixe o celular carregando e o app aberto enquanto usa.
+
+**Usando o cabo (Tethering USB):** é um jeito de o celular e o computador conversarem pelo cabo, sem Wi-Fi. Ligue o celular no computador pelo cabo, abra os **Ajustes** do celular, procure por **Tethering USB** (fica em Rede e internet, em "Ponto de acesso e tethering") e ligue. O PhoneCam percebe sozinho e passa a usar o cabo. Se desligar o tethering ou tirar o cabo, ele volta para o Wi-Fi.
+
+**Aviso de versão nova:** quando existe uma versão nova, o app mostra um quadro **"New version available"** com o botão **Update**. Toque nele. O app baixa o arquivo novo e abre o instalador do Android; é só tocar em **Instalar**. Na primeira vez, o Android pede para você permitir que o PhoneCam instale apps: permita e volte. Você continua conectado e não precisa ler o QR code de novo.
+
 ---
 
 ## Passo 3: escolher a câmera no Zoom, Meet, OBS...
