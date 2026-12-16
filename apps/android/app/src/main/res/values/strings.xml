@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneCam</string>
+
+    <!-- Pairing -->
+    <string name="pair_title">Scan the QR code on your PC</string>
+    <string name="pair_hint">Open PhoneCam on your PC to see the code</string>
+    <string name="pair_scan">Scan QR code</string>
+    <string name="pair_scan_prompt">Scan the QR code on your PC</string>
+    <string name="pair_paste_label">Paste link instead</string>
+    <string name="pair_paste_button">Use this link</string>
+    <string name="pair_error_invalid">That is not a valid PhoneCam link. Copy it again from the PC app.</string>
+    <string name="pair_error_storage">Secure storage is not available on this phone.</string>
+
+    <!-- Status -->
+    <string name="status_connection">Connection</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_waiting">Waiting for your PC</string>
+    <string name="status_connected">Connected over Wi-Fi</string>
+    <string name="status_lens">Lens</string>
+    <string name="status_quality">Resolution</string>
+    <string name="status_quality_value">%1$d x %2$d at %3$s fps</string>
+    <string name="status_battery">Battery</string>
+    <string name="status_battery_value">%1$d%%</string>
+    <string name="status_unknown">-</string>
+    <string name="status_start">Start</string>
+    <string name="status_stop">Stop</string>
+    <string name="status_unpair">Unpair</string>
+    <string name="status_share_log">Share log</string>
+    <string name="status_view_log">View log</string>
+    <string name="status_battery_tip">Streaming uses battery. Plug the phone in and allow PhoneCam to run in the background.</string>
+    <string name="status_battery_tip_action">Open battery settings</string>
+
+    <!-- Log -->
+    <string name="log_title">Recent log</string>
+    <string name="log_empty">Nothing logged yet.</string>
+    <string name="log_close">Close</string>
+    <string name="log_share_chooser">Share log</string>
+
+    <!-- Permissions -->
+    <string name="perm_camera_why">PhoneCam needs the camera to send your video to the PC.</string>
+    <string name="perm_notifications_why">PhoneCam shows a notification while it streams, so Android keeps it running.</string>
+    <string name="perm_continue">Continue</string>
+    <string name="perm_skip">Not now</string>
+    <string name="perm_denied_title">Camera access is off</string>
+    <string name="perm_denied_body">Without the camera PhoneCam cannot work. Turn the camera permission on in the app settings.</string>
+    <string name="perm_open_settings">Open app settings</string>
+
+    <!-- Update -->
+    <string name="update_available">New version available</string>
+    <string name="update_version">Version %1$s</string>
+    <string name="update_button">Update</string>
+    <string name="update_needs_permission">To install updates, allow PhoneCam to install apps on the next screen.</string>
+    <string name="update_downloading">Downloading the update...</string>
+</resources>

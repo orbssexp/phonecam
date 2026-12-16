@@ -33,6 +33,14 @@ class LogBuffer private constructor(context: Context) {
         }
     }
 
+    /** Last [max] lines of the current log, redacted again on the way out. */
+    @Synchronized
+    fun recentLines(max: Int = 200): List<String> = try {
+        if (current.exists()) current.readLines().takeLast(max).map { Redact.line(it) } else emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
     fun shareIntent(context: Context): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", current)
         return Intent.createChooser(
@@ -41,7 +49,7 @@ class LogBuffer private constructor(context: Context) {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             },
-            "Share log",
+            context.getString(R.string.log_share_chooser),
         )
     }
 

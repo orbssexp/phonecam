@@ -4,57 +4,78 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.orbssexp.phonecam.protocol.Auth
+import com.orbssexp.phonecam.ui.CameraDeniedScreen
+import com.orbssexp.phonecam.ui.LogSheet
+import com.orbssexp.phonecam.ui.PairScreen
+import com.orbssexp.phonecam.ui.PhoneCamTheme
+import com.orbssexp.phonecam.ui.RationaleScreen
+import com.orbssexp.phonecam.ui.StatusScreen
+import com.orbssexp.phonecam.ui.UpdateBanner
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val resumeTick = mutableIntStateOf(0)
+    private lateinit var updates: UpdateChecker
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updates = UpdateChecker(this)
         val store = try {
             PairingStore(this)
         } catch (e: Exception) {
             LogBuffer.get(this).log("pairing store unavailable: ${e.javaClass.simpleName}")
             null
         }
-        AppState.update { it.copy(paired = store?.load() != null) }
+        AppState.update { it.copy(paired = store?.load()?.also { k -> k.fill(0) } != null) }
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            PhoneCamTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    MainScreen(store)
+                    Root(store, updates, resumeTick.intValue)
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onStop() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
     }
 }
 
@@ -62,105 +83,134 @@ private fun hasPermission(context: Context, p: String) =
     ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-private fun MainScreen(store: PairingStore?) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+private fun Root(store: PairingStore?, updates: UpdateChecker, resumeTick: Int) {
+    val context = LocalContext.current
     val ui by AppState.state.collectAsState()
-    var message by remember { mutableStateOf("") }
-    var pasted by remember { mutableStateOf("") }
+
+    // On app start, then at most every 6 h while the app stays open (Updates.shouldCheck gates each call).
+    LaunchedEffect(Unit) {
+        while (true) {
+            updates.checkIfDue()
+            delay(30L * 60 * 1000)
+        }
+    }
+
+    val banner: @Composable () -> Unit = {
+        UpdateBanner(ui.updateBanner, ui.updateStage, onUpdate = { updates.startUpdate(context) })
+    }
+
+    var cameraAsked by rememberSaveable { mutableStateOf(false) }
+    var notificationsAsked by rememberSaveable { mutableStateOf(false) }
+    val cameraGranted = remember(resumeTick, cameraAsked) { hasPermission(context, Manifest.permission.CAMERA) }
+    val notificationsGranted = remember(resumeTick, notificationsAsked) {
+        Build.VERSION.SDK_INT < 33 || hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    val cameraRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraAsked = true }
+    val notificationRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsAsked = true
+    }
+
+    val screen = Modifier.fillMaxSize().safeDrawingPadding()
+
+    if (!cameraGranted) {
+        if (!cameraAsked) {
+            RationaleScreen(R.string.perm_camera_why, false, { cameraRequest.launch(Manifest.permission.CAMERA) }, {}, screen)
+        } else {
+            CameraDeniedScreen(
+                onOpenSettings = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                    )
+                },
+                modifier = screen,
+            )
+        }
+        return
+    }
+    if (!notificationsGranted && !notificationsAsked) {
+        RationaleScreen(
+            R.string.perm_notifications_why,
+            true,
+            { notificationRequest.launch(Manifest.permission.POST_NOTIFICATIONS) },
+            { notificationsAsked = true },
+            screen,
+        )
+        return
+    }
+
+    var pairError by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showLog by rememberSaveable { mutableStateOf(false) }
+
+    fun startService() {
+        ContextCompat.startForegroundService(context, Intent(context, StreamService::class.java))
+    }
+
+    // Stream automatically once the phone is paired and permissions are settled; Stop stays stopped.
+    LaunchedEffect(ui.paired) {
+        if (ui.paired && !AppState.state.value.streaming) startService()
+    }
 
     fun accept(text: String) {
         val k = Auth.parsePairingLink(text)
         if (k == null) {
-            message = "That is not a valid PhoneCam link."
+            pairError = R.string.pair_error_invalid
         } else if (store == null) {
-            message = "Secure storage is not available on this phone."
+            pairError = R.string.pair_error_storage
         } else {
             store.save(k)
             k.fill(0)
+            pairError = null
             AppState.update { it.copy(paired = true) }
-            pasted = ""
-            message = "Paired."
         }
-    }
-
-    fun startService() {
-        ContextCompat.startForegroundService(context, Intent(context, StreamService::class.java))
     }
 
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { accept(it) }
     }
 
-    fun launchScan() {
-        scanner.launch(
-            ScanOptions()
-                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setBeepEnabled(false)
-                .setOrientationLocked(false)
-                .setPrompt("Scan the QR code on your PC"),
-        )
-    }
-
-    var afterPermissions by remember { mutableStateOf("") }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        val cameraOk = grants[Manifest.permission.CAMERA] ?: hasPermission(context, Manifest.permission.CAMERA)
-        val next = afterPermissions
-        afterPermissions = ""
-        if (!cameraOk) {
-            message = "Camera permission is needed to stream."
-        } else if (next == "start") {
-            startService()
-        } else if (next == "scan") {
-            launchScan()
-        }
-    }
-
-    fun withPermissions(next: String) {
-        val wanted = buildList {
-            add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        }.filter { !hasPermission(context, it) }
-        if (wanted.isEmpty()) {
-            if (next == "start") startService() else launchScan()
-        } else {
-            afterPermissions = next
-            message = "PhoneCam needs the camera to send video, and notifications to keep running."
-            permissions.launch(wanted.toTypedArray())
-        }
-    }
-
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("PhoneCam", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            (if (ui.paired) "Paired" else "Not paired") + " / " + (if (ui.streaming) "Streaming" else "Stopped") +
-                (if (ui.streaming) (if (ui.desktopConnected) " (PC connected)" else " (waiting for PC)") else ""),
-        )
-        Button(onClick = { withPermissions("scan") }, Modifier.fillMaxWidth()) { Text("Scan QR") }
-        OutlinedTextField(
-            value = pasted,
-            onValueChange = { pasted = it },
-            label = { Text("Paste link") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedButton(onClick = { accept(pasted) }, Modifier.fillMaxWidth(), enabled = pasted.isNotBlank()) {
-            Text("Use pasted link")
-        }
-        Button(
-            onClick = {
-                if (ui.streaming) {
-                    context.stopService(Intent(context, StreamService::class.java))
-                } else if (!ui.paired) {
-                    message = "Pair with your PC first."
-                } else {
-                    withPermissions("start")
-                }
+    if (!ui.paired) {
+        PairScreen(
+            updateBanner = banner,
+            errorRes = pairError,
+            onScan = {
+                scanner.launch(
+                    ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(false)
+                        .setPrompt(context.getString(R.string.pair_scan_prompt)),
+                )
             },
-            Modifier.fillMaxWidth(),
-        ) { Text(if (ui.streaming) "Stop" else "Start") }
-        if (message.isNotEmpty()) Text(message)
+            onLink = { accept(it) },
+            modifier = screen,
+        )
+        return
+    }
+
+    StatusScreen(
+        ui = ui,
+        updateBanner = banner,
+        onStartStop = {
+            if (ui.streaming) context.stopService(Intent(context, StreamService::class.java)) else startService()
+        },
+        onUnpair = {
+            context.stopService(Intent(context, StreamService::class.java))
+            store?.clear()
+            AppState.update { it.copy(paired = false) }
+        },
+        onShareLog = { context.startActivity(LogBuffer.get(context).shareIntent(context)) },
+        onViewLog = { showLog = true },
+        onBatterySettings = {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        },
+        modifier = screen,
+    )
+    if (showLog) {
+        LogSheet(
+            lines = LogBuffer.get(context).recentLines(),
+            onShare = { context.startActivity(LogBuffer.get(context).shareIntent(context)) },
+            onDismiss = { showLog = false },
+        )
     }
 }

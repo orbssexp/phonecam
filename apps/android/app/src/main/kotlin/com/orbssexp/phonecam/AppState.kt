@@ -15,9 +15,12 @@ data class UiState(
     val height: Int = 0,
     val fps: Float = 0f,
     val battery: Float? = null,
-    /** Version string of an available update, or null; filled by the update checker later. */
+    /** Version string of an available update, or null; set by [UpdateChecker]. */
     val updateBanner: String? = null,
+    val updateStage: UpdateStage = UpdateStage.IDLE,
 )
+
+enum class UpdateStage { IDLE, NEEDS_PERMISSION, DOWNLOADING }
 
 /** Process-wide state shared by the service and the UI. Holds no secrets. */
 object AppState {
