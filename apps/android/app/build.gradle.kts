@@ -5,11 +5,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val versionName: String = Properties().apply {
+val appVersionName: String = Properties().apply {
     rootProject.file("version.properties").inputStream().use { load(it) }
 }.getProperty("version")
 
-val versionParts = versionName.split(".").map { it.toInt() }
+val versionParts = appVersionName.split(".").map { it.toInt() }
 val computedVersionCode = versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
 
 // Release signing comes from env vars or Gradle properties; absent, the build falls back to the debug key.
@@ -29,7 +29,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = computedVersionCode
-        this.versionName = versionName
+        this.versionName = appVersionName
     }
 
     signingConfigs {
