@@ -1,0 +1,68 @@
+name: Android bug
+description: Something went wrong with PhoneCam on an Android phone
+title: "[Android] "
+labels: ["android", "bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. Please follow `docs/android/TESTING.md` and attach **both** logs: the phone log (**Share log** in the app) and the PC log (`%APPDATA%\PhoneCam\phonecam.log`).
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model
+      placeholder: Samsung Galaxy S23
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      placeholder: "14"
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: PhoneCam app version (Android)
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: pc-version
+    attributes:
+      label: PhoneCam PC app version
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs actual
+      placeholder: |
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (phone and PC)
+      description: Drag and drop both files here. Both are required.
+    validations:
+      required: true
